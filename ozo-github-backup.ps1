@@ -580,7 +580,7 @@ Class Main {
         }
         return ($Problems.Count -eq 0)
     }
-    # METHODS: RemoveLeftovers method; removes the copies of repositories that killed runs left in the temporary folder. Only warns if it can't
+    # METHODS: RemoveLeftovers method; removes the copies of repositories that killed runs left in the temporary folder; only warns if it can't
     Hidden [Void] RemoveLeftovers() {
         # Iterate over this script's temporary folders, leaving links alone
         ForEach ($Folder in @(Get-ChildItem -LiteralPath $this.Tools.WorkingDirectory -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^ozo-github-backup-[0-9a-f]{32}\z' -And ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0 })) {

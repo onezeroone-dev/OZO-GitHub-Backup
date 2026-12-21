@@ -6,4 +6,7 @@ Read in this order: `STATUS.md` (resume here), `plans/ozo-github-backup-build-pl
 
 ## Contributors
 - The consultant (Claude): design, script, tests, documentation.
-- Contesta: test audit, 2026-12-21.
+- Contesta: two test audits, 2026-12-21.
+- PaulBlart: security review, 2026-12-21.
+- Commela: documentation review, 2026-12-21.
+- Lawra: licence, trademark and privacy review, 2026-12-21.

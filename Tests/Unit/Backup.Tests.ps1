@@ -283,6 +283,33 @@ Describe "ozo-github-backup" {
             $Run.Results[0].Status | Should -Be "BackedUp"
             $Run.Log | Should -Match ("Warning\|Unable to remove " + [Regex]::Escape($script:Dead))
         }
+        It "holds the lock beside a folder while it removes it" {
+            Function global:Remove-Item {
+                [CmdletBinding(SupportsShouldProcess = $true)] Param ([String]$LiteralPath, [Switch]$Recurse, [Switch]$Force)
+                If ($LiteralPath -match 'ozo-github-backup-[0-9a-f]{32}\z') {
+                    $Outcome = "missing"
+                    If ([System.IO.File]::Exists($LiteralPath + ".lock")) {
+                        Try { [System.IO.File]::Open(($LiteralPath + ".lock"), "Open", "ReadWrite", "ReadWrite, Delete").Dispose(); $Outcome = "opened" } Catch { $Outcome = "refused" }
+                    }
+                    [System.IO.File]::AppendAllText($env:OZO_TEST_CALLS, ("removal " + $Outcome + "`n"))
+                }
+                Microsoft.PowerShell.Management\Remove-Item @PSBoundParameters
+            }
+            Try { $Run = Invoke-Backup @{ Repository = "ozotest-zz/one" } } Finally { Microsoft.PowerShell.Management\Remove-Item -LiteralPath "Function:\Remove-Item" }
+            $Run.Results[0].Status | Should -Be "BackedUp"
+            # The leftover, then this run's own folder
+            @([System.IO.File]::ReadAllLines($env:OZO_TEST_CALLS) | Where-Object { $_ -like "removal *" }) | Should -Be @("removal refused", "removal refused")
+        }
+        It "leaves <_> alone" -ForEach @("ozo-github-backup-0123456789abcdef0123456789abcdef-old", "my-ozo-github-backup-0123456789abcdef0123456789abcdef") {
+            $Other = Join-Path -Path $script:Temp -ChildPath $_
+            $null = New-Item -ItemType Directory -Path $Other
+            [System.IO.File]::WriteAllText((Join-Path -Path $Other -ChildPath "keep"), "x")
+            Try {
+                $null = Invoke-Backup @{ Repository = "ozotest-zz/empty" }
+                Test-Path -LiteralPath (Join-Path -Path $Other -ChildPath "keep") | Should -BeTrue
+                Test-Path -LiteralPath $script:Dead | Should -BeFalse
+            } Finally { Remove-Item -LiteralPath $Other -Recurse -Force -ErrorAction SilentlyContinue }
+        }
     }
 
     Context "Listing an owner's repositories" {

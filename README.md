@@ -13,7 +13,21 @@ For each repository, the script:
 
 A problem with one repository doesn't stop the others. The script uses the GitHub access already set up for the account that runs it. It never handles a password or token itself, and never prompts for one. Messages go to the Windows Event Log, and in an interactive session also to the console.
 
-This script is in development; there's no release yet.
+## Installation
+This script is published to the [PowerShell Gallery](https://learn.microsoft.com/powershell/gallery/overview). Install it, and the two modules it needs, for the Windows account that will run it; no Administrator session is needed.
+
+**Install them in Windows PowerShell 5.1**, even if you also use PowerShell 7. The scheduled task runs Windows PowerShell 5.1, which doesn't see modules installed for your account in PowerShell 7.
+
+```powershell
+Install-Module -Name OZO, OZOLogger
+Install-Script -Name ozo-github-backup
+```
+
+To also run it by hand in PowerShell 7.4 or later, install the modules there too, with PSResourceGet:
+
+```powershell
+Install-PSResource -Name OZO, OZOLogger
+```
 
 ## What isn't backed up
 - Issues, pull request discussions, releases and their files, wikis and repository settings.

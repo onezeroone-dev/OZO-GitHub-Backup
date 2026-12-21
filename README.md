@@ -246,4 +246,4 @@ This script is free software, released under the [GNU General Public License, ve
 Git is either a registered trademark or trademark of Software Freedom Conservancy, Inc., corporate home of the Git Project, in the United States and/or other countries. GitHub is a trademark of GitHub, Inc. Microsoft, PowerShell and Windows are trademarks of the Microsoft group of companies. Claude and Claude Code are trademarks of Anthropic. This project isn't affiliated with, sponsored by or endorsed by any of these organizations; their names are used only to identify the software and services that the script works with or was built with.
 
 ## Acknowledgements
-This project was developed with Claude (Anthropic) through Claude Code. The maintainer, Andy Lievertz, directed and reviewed all of this work and remains responsible for it.
+This project was developed with Claude (Anthropic) through Claude Code. The maintainer, Andy Lievertz, directed this work and remains responsible for it.

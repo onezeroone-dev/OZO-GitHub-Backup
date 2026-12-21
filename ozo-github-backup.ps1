@@ -192,7 +192,8 @@ Class OZOGitHubTools {
     }
     # METHODS: CleanMessage method; returns a program's message on one line, without any credentials in URLs, and not too long for a log
     [String] CleanMessage([String]$Text) {
-        $Clean = [Regex]::Replace($Text,'(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]+@','$1***@')
+        # Mask up to the last @ in the word, because a password can hold an @ or a / that should have been encoded
+        $Clean = [Regex]::Replace($Text,'(?i)\b([a-z][a-z0-9+.-]*://)\S+@','$1***@')
         $Clean = [Regex]::Replace($Clean,'\s+',' ').Trim()
         # Determine if the message is too long
         If ($Clean.Length -gt 1000) {

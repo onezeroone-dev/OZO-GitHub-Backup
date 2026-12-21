@@ -42,8 +42,13 @@ Describe "OZOGitHubTools" {
         $script:Tools.Environment["GCM_INTERACTIVE"] | Should -BeExactly "never"
         $script:Tools.Environment["GH_PROMPT_DISABLED"] | Should -BeExactly "1"
         $script:Tools.Environment["GIT_ASKPASS"] | Should -BeExactly ""
-        $script:Tools.Environment.ContainsKey("GIT_DIR") | Should -BeTrue
-        $script:Tools.Environment["GIT_DIR"] | Should -BeNullOrEmpty
+        ForEach ($Name in @("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE")) {
+            $script:Tools.Environment.ContainsKey($Name) | Should -BeTrue -Because $Name
+            $null -eq $script:Tools.Environment[$Name] | Should -BeTrue -Because $Name
+        }
+    }
+    It "lists repositories from github.com, whatever server gh is set to use" {
+        $script:Tools.Environment["GH_HOST"] | Should -BeExactly "github.com"
     }
     It "keeps an askpass program that is already set" {
         $env:GIT_ASKPASS = "C:\my\askpass.exe"
@@ -69,7 +74,24 @@ Describe "OZOGitHubTools" {
     It "says so when a command runs out of time" {
         { $script:Tools.ThrowOnFailure("download", [PSCustomObject]@{ TimedOut = $true; ExitCode = $null; StandardError = "" }) } | Should -Throw "*stopped after 2 minutes*"
     }
+    It "stops a command that hangs while it tries to <_>" -ForEach @("download the repository", "write the bundle") {
+        $Tools = [OZOGitHubTools]::new(2)
+        $Tools.TimeoutSeconds | Should -Be 120
+        $Tools.TimeoutSeconds = 2
+        $env:OZO_TEST_GIT_MODE = "hang"
+        $Timer = [Diagnostics.Stopwatch]::StartNew()
+        Try { { $Tools.GitOrThrow($_, @("version")) } | Should -Throw ("Unable to " + $_ + ": stopped after*") } Finally { $env:OZO_TEST_GIT_MODE = $null }
+        $Timer.Elapsed.TotalSeconds | Should -BeLessThan 20
+    }
+    It "masks credentials before it shortens a message" {
+        # Shortening first would cut the address between :// and the password, and nothing would be masked
+        $Tail = "er:s3cret@github.com/"
+        $Clean = $script:Tools.CleanMessage("x https://us" + $Tail + ("b" * (1000 - $Tail.Length)))
+        $Clean | Should -Not -Match "s3cret"
+    }
     It "masks credentials in <Text>" -ForEach @(
+        @{ Text = "fatal: https://user:p@ss@github.com/a"; Expected = "fatal: https://***@github.com/a" }
+        @{ Text = "fatal: https://u:p/w@github.com/a"; Expected = "fatal: https://***@github.com/a" }
         @{ Text = "fatal: https://user:tok@github.com/a/b"; Expected = "fatal: https://***@github.com/a/b" }
         @{ Text = "x https://ghp_abc@github.com y"; Expected = "x https://***@github.com y" }
         @{ Text = "git@github.com:a/b https://github.com/a/b"; Expected = "git@github.com:a/b https://github.com/a/b" }
@@ -80,6 +102,20 @@ Describe "OZOGitHubTools" {
         $Clean = $script:Tools.CleanMessage(("a" * 5000) + " the error")
         $Clean.Length | Should -Be 1003
         $Clean | Should -BeLike "...*the error"
+    }
+}
+
+Describe "OZOGitHubRepository clean-up" {
+    It "says so when it can't remove a copy of the repository" {
+        $Logger = New-OZOLogger
+        # No tools: the clean-up doesn't use them, and classes loaded by dot-sourcing twice don't convert to each other
+        $Repository = [OZOGitHubRepository]::new("ozotest-zz/one", $null, $script:Destination, "HTTPS", $null, $Logger)
+        $Folder = Join-Path -Path $script:Destination -ChildPath "held"
+        $null = New-Item -ItemType Directory -Path $Folder
+        $Handle = [System.IO.File]::Open((Join-Path -Path $Folder -ChildPath "file"), [System.IO.FileMode]::Create, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        Try { $Repository.RemoveQuietly($Folder) } Finally { $Handle.Dispose() }
+        $Repository.Messages.Count | Should -Be 1
+        $Repository.Messages[0] | Should -BeLike "Unable to remove*Remove it by hand*"
     }
 }
 

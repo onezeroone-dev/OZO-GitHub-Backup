@@ -18,7 +18,7 @@ Function Initialize-OZOTestWorld {
     Param ([Parameter(Mandatory = $true)][String]$Root)
     # Save the environment
     $script:SavedEnvironment = @{}
-    ForEach ($Name in @("PATH", "PSModulePath", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_ASKPASS", "GIT_SSH_COMMAND", "GIT_SSH", "GIT_DIR", "OZO_TEST_GIT_REAL", "OZO_TEST_GIT_MODE", "OZO_TEST_GH_JSON", "OZO_TEST_GH_CODE", "OZO_TEST_CALLS", "OZO_TEST_LOG", "TEMP", "TMP")) {
+    ForEach ($Name in @("PATH", "PSModulePath", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_ASKPASS", "GIT_SSH_COMMAND", "GIT_SSH", "GIT_DIR", "OZO_TEST_GIT_REAL", "OZO_TEST_GIT_MODE", "OZO_TEST_GH_JSON", "OZO_TEST_GH_CODE", "OZO_TEST_GH_PARTIAL", "OZO_TEST_GH_FAIL_OWNER", "OZO_TEST_LOCK", "OZO_TEST_LOGGER_THROW", "OZO_TEST_CALLS", "OZO_TEST_LOG", "TEMP", "TMP")) {
         $script:SavedEnvironment[$Name] = [Environment]::GetEnvironmentVariable($Name, "Process")
     }
     $script:Root = $Root
@@ -32,7 +32,7 @@ Function Initialize-OZOTestWorld {
     # Write the fake OZOLogger; nothing runs while it loads
     $Logger = Join-Path -Path $Root -ChildPath "modules\OZOLogger"
     $null = New-Item -ItemType Directory -Path $Logger -Force
-    [System.IO.File]::WriteAllText((Join-Path -Path $Logger -ChildPath "OZOLogger.psm1"), 'Function New-OZOLogger { $Logger = [PSCustomObject]@{}; $Logger | Add-Member -MemberType ScriptMethod -Name Write -Value { Param ($Message, $Level) [System.IO.File]::AppendAllText($env:OZO_TEST_LOG, ($Level + "|" + $Message + "`r`n")) }; $Logger }')
+    [System.IO.File]::WriteAllText((Join-Path -Path $Logger -ChildPath "OZOLogger.psm1"), 'Function New-OZOLogger { If ($env:OZO_TEST_LOGGER_THROW) { throw "the logger broke" }; $Logger = [PSCustomObject]@{}; $Logger | Add-Member -MemberType ScriptMethod -Name Write -Value { Param ($Message, $Level) [System.IO.File]::AppendAllText($env:OZO_TEST_LOG, ($Level + "|" + $Message + "`r`n")) }; $Logger }')
     [System.IO.File]::WriteAllText((Join-Path -Path $Logger -ChildPath "OZOLogger.psd1"), "@{ RootModule = 'OZOLogger.psm1'; ModuleVersion = '1.2.1'; GUID = 'bfac40de-f4c1-4607-b0e6-ebd1ce8ca9a3'; FunctionsToExport = 'New-OZOLogger' }")
     $env:PSModulePath = (Split-Path -Path $Logger -Parent) + ";" + $OZORepository + ";" + $env:PSModulePath
     # Compile the stand-in programs with the compiler that comes with Windows
@@ -52,19 +52,34 @@ static class Fake {
         File.AppendAllText(E("OZO_TEST_CALLS"), self + " " + all + "\r\n");
         if (self == "gh") {
             int code = 0; int.TryParse(E("OZO_TEST_GH_CODE"), out code);
+            string bad = E("OZO_TEST_GH_FAIL_OWNER");
+            if (bad != "" && Array.IndexOf(args, bad) >= 0) { code = 4; }
+            if (code != 0 && E("OZO_TEST_GH_PARTIAL") != "") { Console.Out.Write(File.ReadAllText(E("OZO_TEST_GH_JSON"))); }
             if (code != 0) { Console.Error.WriteLine("HTTP 401 at https://someone:s3cret@api.github.com/graphql"); return code; }
             Console.Out.Write(File.ReadAllText(E("OZO_TEST_GH_JSON"))); return 0;
+        }
+        string mode = E("OZO_TEST_GIT_MODE");
+        if (mode == "hang") { System.Threading.Thread.Sleep(60000); return 0; }
+        if (mode == "checklock" && all.Contains("clone")) {
+            // A second run would open the lock like this; a lock that shares would let it in
+            string outcome = "opened";
+            try { using (new FileStream(E("OZO_TEST_LOCK"), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete)) { } }
+            catch (FileNotFoundException) { outcome = "missing"; } catch (IOException) { outcome = "refused"; }
+            File.AppendAllText(E("OZO_TEST_CALLS"), "lock " + outcome + "\r\n");
         }
         string line = Environment.CommandLine;
         int end = line[0] == '"' ? line.IndexOf('"', 1) + 1 : line.IndexOf(' ');
         int result = Real(line.Substring(end).TrimStart());
-        string mode = E("OZO_TEST_GIT_MODE");
+        if (mode == "lsfail" && all.Contains("ls-remote")) { return 128; }
         if (mode == "damage" && all.Contains("bundle create")) {
             string file = Array.Find(args, x => x.EndsWith(".partial"));
             byte[] b = File.ReadAllBytes(file); int at = b.Length - 40; b[at] ^= 0xFF; b[at + 1] ^= 0xFF; File.WriteAllBytes(file, b);
         }
         if (mode == "droptag" && all.Contains("clone") && args[args.Length - 1].EndsWith("restored.git")) {
             Real("-C \"" + args[args.Length - 1] + "\" update-ref -d refs/tags/v1");
+        }
+        if (mode == "moveref" && all.Contains("clone") && args[args.Length - 1].EndsWith("restored.git")) {
+            Real("-C \"" + args[args.Length - 1] + "\" update-ref refs/tags/v1 refs/heads/main");
         }
         return result;
     }
@@ -105,7 +120,7 @@ static class Fake {
     $env:OZO_TEST_GH_JSON = Join-Path -Path $Root -ChildPath "gh.json"
     $env:TEMP = $script:Temp
     $env:TMP = $script:Temp
-    ForEach ($Name in @("GIT_ASKPASS", "GIT_SSH_COMMAND", "GIT_SSH", "GIT_DIR", "OZO_TEST_GIT_MODE", "OZO_TEST_GH_CODE")) { Remove-Item -Path ("Env:\" + $Name) -ErrorAction SilentlyContinue }
+    ForEach ($Name in @("GIT_ASKPASS", "GIT_SSH_COMMAND", "GIT_SSH", "GIT_DIR", "OZO_TEST_GIT_MODE", "OZO_TEST_GH_CODE", "OZO_TEST_GH_PARTIAL", "OZO_TEST_GH_FAIL_OWNER", "OZO_TEST_LOCK", "OZO_TEST_LOGGER_THROW")) { Remove-Item -Path ("Env:\" + $Name) -ErrorAction SilentlyContinue }
 }
 
 # Restore-OZOTestWorld function
@@ -130,8 +145,9 @@ Function Initialize-OZOTestCase {
     [System.IO.File]::WriteAllText($env:OZO_TEST_LOG, "")
     [System.IO.File]::WriteAllText($env:OZO_TEST_CALLS, "")
     [System.IO.File]::WriteAllText($env:OZO_TEST_GH_JSON, "[]")
-    $env:OZO_TEST_GIT_MODE = $null
-    $env:OZO_TEST_GH_CODE = $null
+    ForEach ($Name in @("OZO_TEST_GIT_MODE", "OZO_TEST_GH_CODE", "OZO_TEST_GH_PARTIAL", "OZO_TEST_GH_FAIL_OWNER", "OZO_TEST_LOCK", "OZO_TEST_LOGGER_THROW")) { Remove-Item -Path ("Env:\" + $Name) -ErrorAction SilentlyContinue }
+    # Clear what a failed test left, so it can't fail the tests after it
+    Get-ChildItem -LiteralPath $script:Temp -Filter "ozo-github-backup-*" -Force | Remove-Item -Recurse -Force
 }
 
 # Invoke-TestGit function

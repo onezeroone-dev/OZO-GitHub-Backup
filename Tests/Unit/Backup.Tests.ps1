@@ -142,10 +142,13 @@ Describe "ozo-github-backup" {
     }
 
     Context "Proving the bundle" {
-        It "discards a bundle when <Mode> happens, and keeps the older one" -ForEach @(@{ Mode = "damage"; Text = "*restore the new bundle*" }, @{ Mode = "droptag"; Text = "*same branches and tags*" }) {
+        It "discards a bundle when <Mode> happens, and keeps every older one" -ForEach @(@{ Mode = "damage"; Text = "*restore the new bundle*" }, @{ Mode = "droptag"; Text = "*same branches and tags*" }, @{ Mode = "moveref"; Text = "*same branches and tags*" }) {
             $Remote = Add-TestRemote -FullName ("ozotest-zz/proof-" + $Mode)
             $Splat = @{ Repository = ("ozotest-zz/proof-" + $Mode); Keep = 1 }
             $First = Invoke-Backup $Splat
+            # Older bundles that -Keep 1 would remove, if it removed anything before the new bundle is proved
+            $Older = @("20200101", "20210101" | ForEach-Object { Join-Path -Path (Split-Path -Path $First.Results[0].BundlePath -Parent) -ChildPath ("proof-" + $Mode + "_" + $_ + "T000000Z.bundle") })
+            ForEach ($Path in $Older) { [System.IO.File]::WriteAllText($Path, "x") }
             Add-TestCommit -Remote $Remote -Text "second"
             $env:OZO_TEST_GIT_MODE = $Mode
             $Run = Invoke-Backup $Splat
@@ -153,7 +156,8 @@ Describe "ozo-github-backup" {
             $Run.Results[0].Status | Should -Be "Failed"
             $Run.Results[0].Messages | Should -BeLike $Text
             $Run.Results[0].BundlePath | Should -BeNullOrEmpty
-            @(Get-TestBundle | ForEach-Object { $_.FullName }) | Should -Be @($First.Results[0].BundlePath)
+            $Run.Results[0].Removed | Should -Be 0
+            @(Get-TestBundle | ForEach-Object { $_.FullName }) | Should -Be ($Older + $First.Results[0].BundlePath)
         }
         It "replaces a newest bundle that can't be read, with a warning" {
             $First = Invoke-Backup @{ Repository = "ozotest-zz/one" }
@@ -171,21 +175,31 @@ Describe "ozo-github-backup" {
             $script:Folder = Join-Path -Path $script:Destination -ChildPath "ozotest-zz\one"
             $null = New-Item -ItemType Directory -Path $script:Folder -Force
             $script:Old = @("one_20200101T000000Z.bundle", "one_20210101T000000Z.bundle", "one_20220101T000000Z.bundle")
-            $script:Others = @("notes.txt", "one_20200101T000000Z.bundle.txt", "one_mine.bundle", "one_two_20190101T000000Z.bundle")
+            $script:Others = @("notes.txt", "one_20200101T000000Z.bundle.txt", "one_mine.bundle", "one_two_20190101T000000Z.bundle", "my-one_20190101T000000Z.bundle")
             ForEach ($Name in ($script:Old + $script:Others)) { [System.IO.File]::WriteAllText((Join-Path -Path $script:Folder -ChildPath $Name), "x") }
         }
-        It "removes only the oldest of its own bundles beyond -Keep" {
+        It "removes only the oldest of its own bundles beyond -Keep, by the date in the name" {
+            # Copying bundles to another drive can change their file times, so give them the opposite order
+            0..2 | ForEach-Object { (Get-Item -LiteralPath (Join-Path -Path $script:Folder -ChildPath $script:Old[$_])).LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(1 - $_) }
             $Run = Invoke-Backup @{ Repository = "ozotest-zz/one"; Keep = 2 }
             $Run.Results[0].Removed | Should -Be 2
             $Names = @(Get-TestBundle | ForEach-Object { $_.Name })
-            $Names.Count | Should -Be 6
+            $Names.Count | Should -Be 7
             $Names | Should -Contain "one_20220101T000000Z.bundle"
             $Names | Should -Contain (Split-Path -Path $Run.Results[0].BundlePath -Leaf)
             ForEach ($Name in $script:Others) { $Names | Should -Contain $Name }
         }
+        It "only warns when an old bundle can't be removed" {
+            $Handle = [System.IO.File]::Open((Join-Path -Path $script:Folder -ChildPath $script:Old[0]), [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+            Try { $Run = Invoke-Backup @{ Repository = "ozotest-zz/one"; Keep = 1 } } Finally { $Handle.Dispose() }
+            $Run.Code | Should -Be 0
+            $Run.Results[0].Status | Should -Be "BackedUp"
+            $Run.Results[0].Removed | Should -Be 2
+            @($Run.Results[0].Messages | Where-Object { $_ -like ("Unable to remove the old bundle " + $script:Old[0] + "*") }).Count | Should -Be 1
+        }
         It "keeps them all with -Keep 0" {
             (Invoke-Backup @{ Repository = "ozotest-zz/one"; Keep = 0 }).Results[0].Removed | Should -Be 0
-            (Get-TestBundle).Count | Should -Be 8
+            (Get-TestBundle).Count | Should -Be 9
         }
         It "keeps ten by default" {
             4..15 | ForEach-Object { [System.IO.File]::WriteAllText((Join-Path -Path $script:Folder -ChildPath ("one_202301{0:00}T000000Z.bundle" -f $_)), "x") }
@@ -200,7 +214,7 @@ Describe "ozo-github-backup" {
             $Run.Results[0].Removed | Should -Be 4
         }
         It "clears what an interrupted run left behind" {
-            [System.IO.File]::WriteAllText((Join-Path -Path $script:Folder -ChildPath "one_20230101T000000Z.bundle.partial"), "x")
+            ForEach ($Name in @("one_20230101T000000Z.bundle.partial", "one_20230101T000000Z.bundle.partial.lock")) { [System.IO.File]::WriteAllText((Join-Path -Path $script:Folder -ChildPath $Name), "x") }
             (Invoke-Backup @{ Repository = "ozotest-zz/one" }).Results[0].Status | Should -Be "BackedUp"
         }
     }
@@ -242,6 +256,22 @@ Describe "ozo-github-backup" {
             # The repository named exactly is still backed up
             $Run.Results[1].Status | Should -Be "BackedUp"
         }
+        It "backs up nothing from a listing that <Case>" -ForEach @(@{ Case = "gh didn't finish"; Code = "4"; Json = $null }, @{ Case = "is cut off"; Code = $null; Json = '[{"name":"one","nameWithOwner":"ozotest-zz/one","isArch' }) {
+            Write-TestListing @{ FullName = "ozotest-zz/one" }
+            If ($null -ne $Json) { [System.IO.File]::WriteAllText($env:OZO_TEST_GH_JSON, $Json) }
+            If ($null -ne $Code) { $env:OZO_TEST_GH_CODE = $Code; $env:OZO_TEST_GH_PARTIAL = "1" }
+            $Run = Invoke-Backup @{ Owner = "ozotest-zz" }
+            $Run.Code | Should -Be 1
+            @($Run.Results | ForEach-Object { $_.Repository + "=" + $_.Status }) | Should -Be @("ozotest-zz/*=Failed")
+            (Get-TestBundle).Count | Should -Be 0
+        }
+        It "carries on with the other owners when one can't be listed" {
+            Write-TestListing @{ FullName = "ozotest-zz/one" }
+            $env:OZO_TEST_GH_FAIL_OWNER = "ozotest-bad"
+            $Run = Invoke-Backup @{ Owner = "ozotest-bad", "ozotest-zz" }
+            $Run.Code | Should -Be 1
+            @($Run.Results | ForEach-Object { $_.Repository + "=" + $_.Status }) | Should -Be @("ozotest-bad/*=Failed", "ozotest-zz/one=BackedUp")
+        }
         It "reports gh's error without the credentials in it" {
             $env:OZO_TEST_GH_CODE = "4"
             $Run = Invoke-Backup @{ Owner = "ozotest-zz" }
@@ -279,6 +309,43 @@ Describe "ozo-github-backup" {
             Test-Path -LiteralPath $script:Destination | Should -BeFalse
             # For AfterEach
             $script:Destination = Split-Path -Path $script:Destination -Parent
+        }
+        It "fails when Git lists some branches and then fails" {
+            $env:OZO_TEST_GIT_MODE = "lsfail"
+            $Run = Invoke-Backup @{ Repository = "ozotest-zz/one" }
+            $Run.Code | Should -Be 1
+            $Run.Results[0].Status | Should -Be "Failed"
+            (Get-TestBundle).Count | Should -Be 0
+        }
+        It "needs git, and needs gh only for -Owner" {
+            $Path = $env:PATH
+            $Folder = Join-Path -Path $script:Root -ChildPath "gitonly"
+            $null = New-Item -ItemType Directory -Path $Folder -Force
+            Try {
+                # Keep what the real Git needs, but no folder that has git or gh
+                $env:PATH = $Folder + ";" + (@($Path.Split(";") | Where-Object { $_ -ne "" -and (Test-Path -LiteralPath (Join-Path -Path $_ -ChildPath "git.exe")) -eq $false -and (Test-Path -LiteralPath (Join-Path -Path $_ -ChildPath "gh.exe")) -eq $false }) -join ";")
+                $Run = Invoke-Backup @{ Repository = "ozotest-zz/one" }
+                $Run.Code | Should -Be 1
+                $Run.Log | Should -Match "git\.exe\) isn't installed"
+                Copy-Item -LiteralPath (Join-Path -Path $script:Bin -ChildPath "git.exe") -Destination $Folder
+                [System.IO.File]::WriteAllText($env:OZO_TEST_LOG, "")
+                $Run = Invoke-Backup @{ Owner = "ozotest-zz" }
+                $Run.Code | Should -Be 1
+                $Run.Log | Should -Match "gh\.exe\) isn't installed"
+                # The real Git finds its own helpers through the PATH, so put its folder back after the stand-ins; gh stays missing
+                $env:PATH = $env:PATH + ";" + (Split-Path -Path $env:OZO_TEST_GIT_REAL -Parent)
+                Get-Command -Name "gh.exe" -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+                $Run = Invoke-Backup @{ Repository = "ozotest-zz/one" }
+                $Run.Results[0].Status | Should -Be "BackedUp" -Because ($Run.Results[0].Messages -join " ")
+            } Finally { $env:PATH = $Path }
+        }
+        It "keeps every other run out of the destination while it works" {
+            $env:OZO_TEST_LOCK = Join-Path -Path $script:Destination -ChildPath ".ozo-github-backup.lock"
+            $env:OZO_TEST_GIT_MODE = "checklock"
+            (Invoke-Backup @{ Repository = "ozotest-zz/one" }).Results[0].Status | Should -Be "BackedUp"
+            $Calls = [System.IO.File]::ReadAllText($env:OZO_TEST_CALLS)
+            $Calls | Should -Match "(?m)^lock refused"
+            $Calls | Should -Not -Match "(?m)^lock (opened|missing)"
         }
         It "stops when another run holds the lock" {
             $Lock = [System.IO.FileStream]::new((Join-Path -Path $script:Destination -ChildPath ".ozo-github-backup.lock"), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 1, [System.IO.FileOptions]::DeleteOnClose)
@@ -338,5 +405,12 @@ Describe "ozo-github-backup in a new process with -File" {
         $Child = Invoke-Child -Edition $_ -Arguments @("-Destination", $script:Destination, "-Repository", "ozotest-zz/one", "-Confirm")
         $Child.Code | Should -Be 1
         (Get-TestBundle).Count | Should -Be 0
+        [System.IO.File]::ReadAllText($env:OZO_TEST_LOG) | Should -Match "Error\|ozotest-zz/one:"
+    }
+    It "exits with 1 on an unexpected error, in PowerShell <_>" -ForEach @("5.1", "7") {
+        $env:OZO_TEST_LOGGER_THROW = "1"
+        $Child = Invoke-Child -Edition $_ -Arguments @("-Destination", $script:Destination, "-Repository", "ozotest-zz/one")
+        $Child.Code | Should -Be 1
+        $Child.Output | Should -Match "the logger broke"
     }
 }

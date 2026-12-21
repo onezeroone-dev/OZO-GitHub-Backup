@@ -9,3 +9,5 @@ All 2026-12-21, by the consultant under the human's "use your best reasoning", u
 - **D5: test-restore every new bundle before it counts,** because `git bundle verify` passes damaged ones. Only then remove older ones, keeping 10 distinct versions by default (`-Keep 0` keeps all).
 - **D6: the process helper goes in the OZO module,** by `reusable-code.md`: capture with a time limit is general purpose and no module has it. Cost: OZO 1.11.0 must be published before this script.
 - **D7: the task runs as the human, not SYSTEM.** SYSTEM has none of their GitHub credentials, so OZOTaskScheduler (which uses SYSTEM) doesn't fit; the README will use `Register-ScheduledTask`.
+- **D8: mask everything up to the last `@` in a URL,** not up to the first `@` or `/`, because an unencoded password can hold either. Cost: an address with an `@` later in it is masked too far, which is harmless; GitHub names can't contain one.
+- **D9: test helpers were renamed, not suppressed,** to satisfy `PSUseShouldProcessForStateChangingFunctions` (`Add-TestRemote`, `Write-TestListing`, `Initialize-OZOTestCase`).

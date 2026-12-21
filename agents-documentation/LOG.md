@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-21 (sixth session: public and released)
+
+Agents: the consultant.
+- README: Installation section (install in Windows PowerShell 5.1 for the task). Repo made public (D15); private vulnerability reporting, secret scanning and push protection turned on and read back; immutable releases already on.
+- Final runs: unit 110/110 in pwsh 7 and 5.1; live 5/5 in both (first live run since `--git-dir=`, D11).
+- PR #1 squash-merged as `ae4ab0d`; release v1.0.0 at that commit: https://github.com/onezeroone-dev/OZO-GitHub-Backup/releases/tag/v1.0.0. `development` rebuilt from `main`.
+
 ## 2026-12-21 (fifth session)
 
 Agents: the consultant (Pshelly, Contesta and PaulBlart worked in OZO-PowerShell-Module).

@@ -1,25 +1,26 @@
 # Status: resume here
 
-Last handoff: 2026-12-21
+Last handoff: 2026-12-21 (second session, stopped at the token limit)
 
-The repo is created (private) and onboarded; the design is finished and probed. **No script code or tests exist yet.** The first session stopped at the token limit before writing code. The human asked for independent work: best reasoning, best practices, fix now rather than later.
-
-## Blocker
-None for building. Running from Gallery modules will need OZO 1.11.0 published first (step 1).
+- **OZO 1.11.0** (`Invoke-OZOCapturedProcess`): done, pushed to `development`, not released. Suite: pwsh 794 passed, 4 skipped; 5.1 795 passed, 3 skipped. It reads in chunks, not `ReadToEndAsync`, so a time-out keeps partial output.
+- **Script** `ozo-github-backup.ps1`: written, **never run successfully yet; unverified**.
+- **Tests** in `Tests/`: written. The only run (pwsh) gave 35 passed, 46 failed. Causes seen: an empty `GIT_DIR` left by the test support (fixed since, **not rerun**), and the README lacking the parameters. More failures may be hidden behind the first.
 
 ## Next steps
-1. **OZO module:** in `~/Git/Orchestrator/OZO-PowerShell-Module` on `development` (clean, level with origin; nothing changed there yet), add `Invoke-OZOCapturedProcess` as version 1.11.0. Contract and the list of files to touch: plan, section 1.
-2. **Script:** write `ozo-github-backup.ps1` from the plan, section 2, following `claude/knowledge/powershell-new-script.md`.
-3. **Tests:** plan, section 3, in 5.1 and 7. PSScriptAnalyzer clean.
-4. **README, CHANGELOG, `PSScriptAnalyzerSettings.psd1`:** plan, section 4.
-5. **Real run:** back up a few onezeroone-dev repos, archived ones included, to a scratch folder; restore one bundle; then a real scheduled task running as the human.
-6. Contesta audits the suite (standing practice). Suggest PaulBlart, Commela and Lawra before it goes public.
-7. Handoff, tracker row, commit and push both repos and Orchestrator.
+1. `pwsh -NoProfile -File .\Tests\Invoke-UnitTests.ps1`, fix, then the same in 5.1 (`env -u PSModulePath powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\Tests\Invoke-UnitTests.ps1'`). Send output to a file and grep it.
+2. PSScriptAnalyzer clean, here and in the OZO module (its result wasn't checked). Then `Test-ScriptFileInfo`.
+3. README (plan, section 4; a test wants every parameter name in backticks). Put the test command in README and KNOWLEDGE.
+4. Opt-in live test (plan, section 3): not written.
+5. Real run on onezeroone-dev (45 repositories, 10 archived) to a scratch folder with the development OZO module; run again and expect Unchanged; restore one bundle; then a real scheduled task as the human.
+6. **Announcement post** (the human asked, 2026-12-21): draft it directly on onezeroone.dev as an unpublished WordPress draft, no local copy, **in the human's voice** (`onezeroone-wordpress.md`, `onezeroone-voice.md`), like the other release announcements there. They'll add it to the *Publications* page. Do it after step 5.
+7. Contesta audits; suggest PaulBlart, Commela and Lawra before it goes public. Tracker row.
 
-## Done but unverified
-Nothing.
+## Decided by the human, 2026-12-21
+- **The repo can be public.** Still private: it needs `SECURITY.md`, private vulnerability reporting and secret scanning first (rerun `onboard-repo`).
+- **Keep 10 bundles** by default (D5 confirmed).
+- Don't release or publish anything yet.
 
-## Open questions for the human
-- Public or private? Created private because that can be undone. Going public adds `SECURITY.md`, private vulnerability reporting and secret scanning (rerun `onboard-repo`).
-- **Licence batch:** this script is GPL-3.0-only, but the OZO and OZOLogger modules it will require are GPL-2.0-only until their next release, and the house rule switches a module and the scripts that require it together. Releasing OZO 1.11.0 therefore raises that switch. Ask Lawra before releasing.
-- Default of 10 kept bundles per repository (D5): agree?
+## Open question
+- **Licence batch:** this script is GPL-3.0-only; OZO and OZOLogger are GPL-2.0-only until their next release. Ask Lawra before releasing OZO 1.11.0.
+
+Scratch files to delete: `C:\Users\aliev\ozo-scratch`.

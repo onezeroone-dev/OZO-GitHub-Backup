@@ -4,7 +4,7 @@ BeforeAll {
     $script:RepositoryRoot = (Resolve-Path -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath "..\..")).ProviderPath
     $script:ScriptPath = Join-Path -Path $script:RepositoryRoot -ChildPath "ozo-github-backup.ps1"
     Initialize-OZOTestWorld -Root (Get-Item -LiteralPath $TestDrive).FullName
-    Reset-OZOTestCase
+    Initialize-OZOTestCase
     # Load the classes without running anything
     . $script:ScriptPath -Destination $script:Destination
     $script:Tools = [OZOGitHubTools]::new(2)

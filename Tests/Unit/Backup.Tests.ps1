@@ -3,15 +3,15 @@ BeforeAll {
     . (Join-Path -Path $PSScriptRoot -ChildPath "..\Support\OZOGitHubTestSupport.ps1")
     $script:ScriptPath = (Resolve-Path -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath "..\..\ozo-github-backup.ps1")).ProviderPath
     Initialize-OZOTestWorld -Root (Get-Item -LiteralPath $TestDrive).FullName
-    $script:One = New-TestRemote -FullName "ozotest-zz/one"
-    $null = New-TestRemote -FullName "ozotest-zz/two"
-    $null = New-TestRemote -FullName "ozotest-zz/empty" -Empty
+    $script:One = Add-TestRemote -FullName "ozotest-zz/one"
+    $null = Add-TestRemote -FullName "ozotest-zz/two"
+    $null = Add-TestRemote -FullName "ozotest-zz/empty" -Empty
 }
 
 AfterAll { Restore-OZOTestWorld }
 
 Describe "ozo-github-backup" {
-    BeforeEach { Reset-OZOTestCase }
+    BeforeEach { Initialize-OZOTestCase }
     AfterEach {
         # Every test must leave no copy of a repository in the temporary folder, and no unfinished bundle or lock
         @(Get-ChildItem -LiteralPath $script:Temp -Filter "ozo-github-backup-*" -Force).Count | Should -Be 0
@@ -58,7 +58,7 @@ Describe "ozo-github-backup" {
             $Calls | Should -Not -Match "clone"
         }
         It "sees a new commit, a new tag, a deleted branch and a new default branch" {
-            $Remote = New-TestRemote -FullName "ozotest-zz/changes"
+            $Remote = Add-TestRemote -FullName "ozotest-zz/changes"
             $Splat = @{ Repository = "ozotest-zz/changes" }
             (Invoke-Backup $Splat).Results[0].Status | Should -Be "BackedUp"
             Add-TestCommit -Remote $Remote -Text "second" -Branch "other"
@@ -73,7 +73,7 @@ Describe "ozo-github-backup" {
             (Get-TestBundle).Count | Should -Be 5
         }
         It "keeps branches that differ only in case, and pull requests, but ignores a pull request's test merge" {
-            $Remote = New-TestRemote -FullName "ozotest-zz/case"
+            $Remote = Add-TestRemote -FullName "ozotest-zz/case"
             $null = Invoke-TestGit -C $Remote update-ref refs/heads/Topic main
             $null = Invoke-TestGit -C $Remote pack-refs --all --prune
             Add-TestCommit -Remote $Remote -Text "second"
@@ -96,8 +96,8 @@ Describe "ozo-github-backup" {
         It "wraps the reserved name <Name> so Windows accepts it" -ForEach @(@{ Name = "aux"; Folder = "~aux~" }, @{ Name = "con.x"; Folder = "~con.x~" }, @{ Name = "dot."; Folder = "~dot.~" }) {
             If ($Name -ne "dot.") {
                 # The stand-in remote needs a reserved name itself, so map this one name elsewhere
-                $null = New-TestRemote -FullName ("ozotest-zz/mapped-" + $Name.Replace(".", "-"))
-            } Else { $null = New-TestRemote -FullName "ozotest-zz/mapped-dot-" }
+                $null = Add-TestRemote -FullName ("ozotest-zz/mapped-" + $Name.Replace(".", "-"))
+            } Else { $null = Add-TestRemote -FullName "ozotest-zz/mapped-dot-" }
             $Base = "file:///" + $script:Remotes.Replace("\", "/") + "/ozotest-zz/mapped-" + $Name.Replace(".", "-") + ".git"
             $null = Invoke-TestGit config --global ("url." + $Base + ".insteadOf") ("https://github.com/ozotest-zz/" + $Name + ".git")
             $Run = Invoke-Backup @{ Repository = ("ozotest-zz/" + $Name) }
@@ -106,7 +106,7 @@ Describe "ozo-github-backup" {
             (Invoke-Backup @{ Repository = ("ozotest-zz/" + $Name) }).Results[0].Status | Should -Be "Unchanged"
         }
         It "warns about Git LFS" {
-            $Remote = New-TestRemote -FullName "ozotest-zz/lfs"
+            $Remote = Add-TestRemote -FullName "ozotest-zz/lfs"
             Add-TestCommit -Remote $Remote -Text "*.bin filter=lfs diff=lfs merge=lfs -text" -File ".gitattributes"
             $Run = Invoke-Backup @{ Repository = "ozotest-zz/lfs" }
             $Run.Code | Should -Be 0
@@ -120,7 +120,7 @@ Describe "ozo-github-backup" {
             $Run.Results[0].Status | Should -Be "Empty"
             $Run.Results[0].Messages.Count | Should -Be 0
             (Get-TestBundle).Count | Should -Be 0
-            $Remote = New-TestRemote -FullName "ozotest-zz/emptied"
+            $Remote = Add-TestRemote -FullName "ozotest-zz/emptied"
             $null = Invoke-Backup @{ Repository = "ozotest-zz/emptied" }
             $null = Invoke-TestGit -C $Remote update-ref -d refs/heads/main
             $null = Invoke-TestGit -C $Remote update-ref -d refs/tags/v1
@@ -143,7 +143,7 @@ Describe "ozo-github-backup" {
 
     Context "Proving the bundle" {
         It "discards a bundle when <Mode> happens, and keeps the older one" -ForEach @(@{ Mode = "damage"; Text = "*restore the new bundle*" }, @{ Mode = "droptag"; Text = "*same branches and tags*" }) {
-            $Remote = New-TestRemote -FullName ("ozotest-zz/proof-" + $Mode)
+            $Remote = Add-TestRemote -FullName ("ozotest-zz/proof-" + $Mode)
             $Splat = @{ Repository = ("ozotest-zz/proof-" + $Mode); Keep = 1 }
             $First = Invoke-Backup $Splat
             Add-TestCommit -Remote $Remote -Text "second"
@@ -207,7 +207,7 @@ Describe "ozo-github-backup" {
 
     Context "Listing an owner's repositories" {
         It "backs up archived repositories and forks, and says which are archived" {
-            Set-TestListing @{ FullName = "ozotest-zz/one"; Archived = $true }, @{ FullName = "ozotest-zz/two"; Fork = $true }
+            Write-TestListing @{ FullName = "ozotest-zz/one"; Archived = $true }, @{ FullName = "ozotest-zz/two"; Fork = $true }
             $Run = Invoke-Backup @{ Owner = "ozotest-zz" }
             $Run.Code | Should -Be 0
             @($Run.Results | ForEach-Object { $_.Repository + "=" + $_.Archived + "=" + $_.Status }) | Should -Be @("ozotest-zz/one=True=BackedUp", "ozotest-zz/two=False=BackedUp")
@@ -219,12 +219,12 @@ Describe "ozo-github-backup" {
             @{ Name = "-ExcludeArchived"; Splat = @{ ExcludeArchived = $true }; Expected = @("two", "zed") }
             @{ Name = "-ExcludeForks"; Splat = @{ ExcludeForks = $true }; Expected = @("one", "zed") }
         ) {
-            Set-TestListing @{ FullName = "ozotest-zz/one"; Archived = $true }, @{ FullName = "ozotest-zz/two"; Fork = $true }, @{ FullName = "ozotest-zz/zed" }
+            Write-TestListing @{ FullName = "ozotest-zz/one"; Archived = $true }, @{ FullName = "ozotest-zz/two"; Fork = $true }, @{ FullName = "ozotest-zz/zed" }
             $Run = Invoke-Backup (@{ Owner = "ozotest-zz"; WhatIf = $true } + $Splat)
             @($Run.Results | ForEach-Object { $_.Repository.Split("/")[1] }) | Should -Be $Expected
         }
         It "backs up a repository once when -Owner and -Repository both name it, in any case, whatever the filters" {
-            Set-TestListing @{ FullName = "ozotest-zz/one" }, @{ FullName = "ozotest-zz/two" }
+            Write-TestListing @{ FullName = "ozotest-zz/one" }, @{ FullName = "ozotest-zz/two" }
             $Run = Invoke-Backup @{ Owner = "ozotest-zz"; Exclude = "two"; Repository = "OZOTEST-ZZ/One", "ozotest-zz/two" }
             @($Run.Results | ForEach-Object { $_.Repository }) | Should -Be @("ozotest-zz/one", "ozotest-zz/two")
         }
@@ -233,7 +233,7 @@ Describe "ozo-github-backup" {
             @{ Case = "the filters leave none"; Items = @(@{ FullName = "ozotest-zz/one" }); Splat = @{ Include = "typo*" }; Text = "*None of the 1 repositories*" }
             @{ Case = "a name isn't safe"; Items = @(@{ FullName = "ozotest-zz/..\..\evil" }); Splat = @{}; Text = "*isn't valid*" }
         ) {
-            If ($Items.Count -gt 0) { Set-TestListing $Items }
+            If ($Items.Count -gt 0) { Write-TestListing $Items }
             $Run = Invoke-Backup (@{ Owner = "ozotest-zz"; Repository = "ozotest-zz/two" } + $Splat)
             $Run.Code | Should -Be 1
             $Run.Results[0].Repository | Should -Be "ozotest-zz/*"
@@ -281,7 +281,7 @@ Describe "ozo-github-backup" {
             $script:Destination = Split-Path -Path $script:Destination -Parent
         }
         It "stops when another run holds the lock" {
-            $Lock = [System.IO.FileStream]::new((Join-Path -Path $script:Destination -ChildPath ".ozo-github-backup.lock"), "OpenOrCreate", "ReadWrite", "None", 1, "DeleteOnClose")
+            $Lock = [System.IO.FileStream]::new((Join-Path -Path $script:Destination -ChildPath ".ozo-github-backup.lock"), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 1, [System.IO.FileOptions]::DeleteOnClose)
             Try {
                 $Run = Invoke-Backup @{ Repository = "ozotest-zz/one" }
                 $Run.Code | Should -Be 1
@@ -321,7 +321,7 @@ Describe "ozo-github-backup in a new process with -File" {
             } Finally { $env:PSModulePath = $Saved }
         }
     }
-    BeforeEach { Reset-OZOTestCase }
+    BeforeEach { Initialize-OZOTestCase }
     It "exits with 0 and splits a comma-joined list, in PowerShell <_>" -ForEach @("5.1", "7") {
         $Child = Invoke-Child -Edition $_ -Arguments @("-Destination", $script:Destination, "-Repository", "ozotest-zz/one,ozotest-zz/two")
         $Child.Code | Should -Be 0 -Because $Child.Output

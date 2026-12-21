@@ -112,13 +112,15 @@ static class Fake {
 Function Restore-OZOTestWorld {
     <#
         .SYNOPSIS
-        Puts this process's environment back.
+        Puts this process's environment back, and lets Pester remove the TestDrive.
     #>
+    # Git marks its object files read-only, and Pester can't delete a read-only file
+    Get-ChildItem -LiteralPath $script:Root -Recurse -File -Force | Where-Object { $_.IsReadOnly -eq $true } | ForEach-Object { $_.IsReadOnly = $false }
     ForEach ($Name in $script:SavedEnvironment.Keys) { If ($null -eq $script:SavedEnvironment[$Name]) { Remove-Item -Path ("Env:\" + $Name) -ErrorAction SilentlyContinue } Else { [Environment]::SetEnvironmentVariable($Name, $script:SavedEnvironment[$Name], "Process") } }
 }
 
-# Reset-OZOTestCase function
-Function Reset-OZOTestCase {
+# Initialize-OZOTestCase function
+Function Initialize-OZOTestCase {
     <#
         .SYNOPSIS
         Gives a test an empty destination, log and call list, and normal stand-ins.
@@ -144,8 +146,8 @@ Function Invoke-TestGit {
     return $Lines
 }
 
-# New-TestRemote function
-Function New-TestRemote {
+# Add-TestRemote function
+Function Add-TestRemote {
     <#
         .SYNOPSIS
         Creates a stand-in GitHub repository with one commit and the tag v1, or an empty one, and returns its folder.
@@ -176,8 +178,8 @@ Function Add-TestCommit {
     $null = Invoke-TestGit -C $Clone push --quiet origin $Branch
 }
 
-# Set-TestListing function
-Function Set-TestListing {
+# Write-TestListing function
+Function Write-TestListing {
     <#
         .SYNOPSIS
         Sets what gh lists: hashtables with FullName and, optionally, Archived and Fork.

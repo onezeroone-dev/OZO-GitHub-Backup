@@ -2,6 +2,11 @@
 
 Newest first.
 
+## 2026-12-21 (fifth session)
+
+Agents: the consultant (Pshelly, Contesta and PaulBlart worked in OZO-PowerShell-Module).
+- Reran the unit suite against the fixed OZO 1.11.0 working copy (job object, 5.1 input encoding): 110 passed, 0 failed, 0 skipped in pwsh 7 and 5.1; PSScriptAnalyzer 0. No change to this repo's code.
+
 ## 2026-12-21 (fourth session: reviews and fixes)
 - Agents: the consultant; PaulBlart, Commela, Lawra (reviews); Contesta (audit).
 - **PaulBlart:** no critical or high. Medium: the example destination was open to every local account (README now sets permissions, proved on `C:\`). Low, all fixed with tests that failed on the old code: leftover copies in `%TEMP%` (D10), a pasted password logged by the name checks, `-C` with bare repositories (D11). Accepted: D12.

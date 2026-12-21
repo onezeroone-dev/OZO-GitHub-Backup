@@ -62,7 +62,7 @@ Do this once, signed in to Windows as the account that will run the script.
     icacls.exe $Folder /inheritance:r /grant:r "*${Account}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
     ```
 
-    The last two entries are the system account and the Administrators group, which have the same numbers in every language of Windows.
+    The last two entries are the system account and the Administrators group, which have the same numbers in every language of Windows. This works on drives formatted with NTFS or ReFS. USB drives often use exFAT, which has no permissions; encrypt those instead.
 
 4. Run the script once by hand, as in the [examples](#examples), and check the results before you schedule it.
 
@@ -178,7 +178,7 @@ git clone "D:\GitHub-Backup\onezeroone-dev\OZO-Lab\OZO-Lab_20261221T170000Z.bund
 
 A bundle doesn't record which branch is the default, so Git may check out a different one that holds the same commit. To see every branch, run `git branch --all` in the new folder, then `git switch <branch>` to change to the one you want. The copy's `origin` is the bundle file, not GitHub; to connect it to GitHub again, run `git remote set-url origin https://github.com/<owner>/<repository>.git`.
 
-To put it back on GitHub, create a new, empty repository there, then push every branch and tag to it:
+To put a repository back on GitHub, create a new, empty repository there, then push every branch and tag to it:
 
 ```powershell
 git clone --mirror "D:\GitHub-Backup\onezeroone-dev\OZO-Lab\OZO-Lab_20261221T170000Z.bundle" "C:\Restore\OZO-Lab.git"
@@ -189,20 +189,23 @@ Then check the default branch in the new repository's settings. Don't use `git p
 
 A repository that uses Git LFS needs its LFS files from somewhere else, because the bundle holds only the pointers. Without them, the clone can stop when it writes the files, and GitHub can refuse the push.
 
-Check the results regularly, and try a restore now and then, before you need one. Don't let these bundles be your only backup of anything you can't afford to lose.
+Check the results of the backups regularly, and try a restore now and then, before you need one. Don't let these bundles be your only backup of anything you can't afford to lose.
 
 ## Protecting the backups
+### Who can read them
 The bundles hold everything in the repositories, private ones included, and they aren't encrypted. They take the permissions of the destination folder, so choose one that only the right people can read or change, on an encrypted drive if you can. Someone who can change a bundle can put their own code into what you restore. If a secret was ever committed to a repository, it's in the bundles too, even after you remove it on GitHub.
-
-The bundles also hold personal data: at least the names and email addresses in the commits, including those of people who opened pull requests. The script sends nothing to its author. Whoever runs it is responsible for the backups, including any privacy laws and policies that apply. Decide how long to keep them: `-Keep` limits the bundles of repositories that are still being backed up, but those of a repository deleted from GitHub stay until you delete them.
-
-Back up only repositories that you're allowed to copy. Being able to see a repository on GitHub doesn't by itself give you that right: check its license, and your organization's rules for private repositories.
-
-While it works, the script keeps up to two more copies of a repository in your account's temporary folder, so that drive needs enough free space for them. It removes them when it finishes with that repository. If a run is cut off, for example by a power failure, the next run removes what it left behind.
 
 The names of the repositories, private ones included, are written to the Windows Event Log, which other accounts on the computer can read.
 
+While it works, the script keeps up to two more copies of a repository in your account's temporary folder, so that drive needs enough free space for them. It removes them when it finishes with that repository. If a run is cut off, for example by a power failure, the next run removes what it left behind.
+
+### Keeping a copy elsewhere
 A copy on the same computer doesn't protect you from losing that computer. Keep the destination, or a copy of it, somewhere else.
+
+### Your responsibilities
+The bundles also hold personal data: at least the names and email addresses in the commits, including those of people who opened pull requests. The script sends nothing to its author. Whoever runs it is responsible for the backups, including any privacy laws and policies that apply. Decide how long to keep them: `-Keep` limits the bundles of repositories that are still being backed up, but those of a repository deleted from GitHub stay until you delete them.
+
+Back up only repositories that you're allowed to copy. Being able to see a repository on GitHub doesn't by itself give you that right: check its license, and your organization's rules for private repositories.
 
 ## Notes
 - `Unchanged` means that the newest bundle's list of branches, tags and pull request commits still matches GitHub, so a new or updated pull request also makes a new bundle. The script proves a bundle by restoring it when it makes it, and doesn't restore it again later.

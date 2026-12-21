@@ -38,7 +38,7 @@
     .PARAMETER Include
     Specifies names, with wildcards, of the repositories from -Owner to back up. The default is all of them. Give the name without the owner.
     .PARAMETER Exclude
-    Specifies names, with wildcards, of the repositories from -Owner to leave out. Give the name without the owner.
+    Specifies names, with wildcards, of the repositories from -Owner to leave out. Give the name without the owner. A name that matches both -Include and -Exclude is left out.
     .PARAMETER ExcludeArchived
     Leaves out the archived repositories from -Owner.
     .PARAMETER ExcludeForks
@@ -48,7 +48,7 @@
     .PARAMETER Keep
     Specifies how many bundles to keep for each repository, the new one included. Each is a different version, because an unchanged repository gets no new bundle. The default is 10; 0 keeps them all.
     .PARAMETER TimeoutMinutes
-    Specifies how many minutes each Git or GitHub CLI command may take before it is stopped. The default is 60.
+    Specifies how many minutes each Git or GitHub CLI command may take before it is stopped, from 1 to 10080 (a week). The default is 60.
     .PARAMETER WhatIf
     Shows which repositories would be backed up. The script still contacts GitHub to compare them, but writes nothing to the destination.
     .PARAMETER Confirm
@@ -71,7 +71,7 @@
     .INPUTS
     None. You can't pipe objects to this script.
     .OUTPUTS
-    PSCustomObject. One OZOGitHubBackupResult object per repository, with the properties Repository, Archived, Status, BundlePath, BundleBytes, Removed and Messages. Status is BackedUp, Unchanged (the newest bundle already matches GitHub), Empty (the repository has no commits), Declined (-WhatIf, or the confirmation was declined) or Failed. Archived is empty for a repository that only -Repository named. An owner whose repositories can't be listed gives one Failed object named owner/*.
+    PSCustomObject. One OZOGitHubBackupResult object per repository, with the properties Repository, Archived, Status, BundlePath, BundleBytes, Removed and Messages. BundlePath is the new bundle, or the newest one if the repository is unchanged or is now empty on GitHub; it is blank for Declined, and normally for Failed, even if older bundles exist. Status is BackedUp, Unchanged (the newest bundle already matches GitHub), Empty (the repository has no commits), Declined (-WhatIf, or the confirmation was declined) or Failed. Archived is empty for a repository that only -Repository named. An owner whose repositories can't be listed gives one Failed object named owner/*.
     .LINK
     https://github.com/onezeroone-dev/OZO-GitHub-Backup/blob/main/README.md
     .NOTES
@@ -144,6 +144,10 @@ Class OZOGitHubTools {
     Hidden [String] FindProgram([String]$Name) {
         return (Get-Command -Name $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object { $_.Source })
     }
+    # METHODS: OpenLock method; returns an open file that no other process can open, or throws when another one has it. Windows deletes the file as it closes, even if this process is killed
+    Static [System.IO.FileStream] OpenLock([String]$Path) {
+        return [System.IO.FileStream]::new($Path,[System.IO.FileMode]::OpenOrCreate,[System.IO.FileAccess]::ReadWrite,[System.IO.FileShare]::None,1,[System.IO.FileOptions]::DeleteOnClose)
+    }
     # METHODS: SetSshCommand method; stops SSH from prompting, unless the account has its own SSH command
     [Void] SetSshCommand() {
         # Determine if the environment sets an SSH command
@@ -161,7 +165,7 @@ Class OZOGitHubTools {
     Hidden [PSCustomObject] Run([String]$FilePath,[String[]]$Arguments) {
         return (Invoke-OZOCapturedProcess -FilePath $FilePath -Arguments (@($Arguments | ConvertTo-OZOQuotedArgument) -join " ") -WorkingDirectory $this.WorkingDirectory -Environment $this.Environment -TimeoutSeconds $this.TimeoutSeconds)
     }
-    # METHODS: Git method; runs Git and returns its result, whatever the exit code. Automatic maintenance is off, because it would outlive the command
+    # METHODS: Git method; runs Git and returns its result, whatever the exit code; automatic maintenance is off, because it would outlive the command
     [PSCustomObject] Git([String[]]$Arguments) {
         return $this.Run($this.GitPath,(@("-c","core.longpaths=true","-c","gc.auto=0","-c","maintenance.auto=false") + $Arguments))
     }
@@ -245,7 +249,7 @@ Class OZOGitHubRepository {
     Static [Boolean] TestFullName([String]$FullName) {
         return ($FullName -match '^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]{1,100}\z' -And $FullName -notmatch '/\.{1,2}\z')
     }
-    # METHODS: GetSafeName method; returns a name that Windows accepts for a folder. GitHub names can't contain a tilde, so a wrapped name can't match another repository's
+    # METHODS: GetSafeName method; returns a name that Windows accepts for a folder; GitHub names can't contain a tilde, so a wrapped name can't match another repository's
     Static [String] GetSafeName([String]$Name) {
         # Determine if Windows reserves the name, or would drop its last dot
         If ($Name -match '^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|\z)' -Or $Name.EndsWith(".") -eq $true) {
@@ -272,7 +276,7 @@ Class OZOGitHubRepository {
         $this.Messages.Add($Message)
         $this.ozoLogger.Write(($this.FullName + ": " + $Message),$Level)
     }
-    # METHODS: GetBundles method; returns this script's own bundles, newest first. Any other file is left alone
+    # METHODS: GetBundles method; returns this script's own bundles, newest first; any other file is left alone
     [System.IO.FileInfo[]] GetBundles() {
         # Determine if the repository has no folder yet
         If ([System.IO.Directory]::Exists($this.Directory) -eq $false) {
@@ -371,22 +375,24 @@ Class OZOGitHubRepository {
         $Mirror    = [System.IO.Path]::Combine($Temporary,"mirror.git")
         $Restored  = [System.IO.Path]::Combine($Temporary,"restored.git")
         $null = [System.IO.Directory]::CreateDirectory($this.Directory)
-        # Remove what an interrupted run left behind; the lock proves that no other run is using it
+        # Iterate over the files that an interrupted run left behind; the lock proves that no other run is using them
         ForEach ($Leftover in @(Get-ChildItem -LiteralPath $this.Directory -File -Force -ErrorAction Stop | Where-Object { $_.Name -match ('^' + [Regex]::Escape($this.FileBase) + '_[0-9]{8}T[0-9]{6}Z\.bundle\.partial(\.lock)?\z') })) {
             [System.IO.File]::Delete($Leftover.FullName)
         }
         $Final   = $this.GetNewBundlePath()
         $Partial = ($Final + ".partial")
-        # Try to make the bundle
+        # Hold a lock beside the temporary folder for as long as the folder exists, so another run can tell that it is in use
+        $TemporaryLock = [OZOGitHubTools]::OpenLock($Temporary + ".lock")
+        # Try to make the bundle; --git-dir, because -C needs Git to find a bare repository by itself, which safe.bareRepository can forbid
         Try {
             $null = [System.IO.Directory]::CreateDirectory($Temporary)
             $null = $this.Tools.GitOrThrow("download the repository",@("clone","--quiet","--mirror",$this.Url,$Mirror))
-            $null = $this.Tools.GitOrThrow("write the bundle",@("-C",$Mirror,"bundle","create","--quiet",$Partial,"--all"))
+            $null = $this.Tools.GitOrThrow("write the bundle",@(("--git-dir=" + $Mirror),"bundle","create","--quiet",$Partial,"--all"))
             # Prove the bundle by restoring it, because "git bundle verify" passes damaged ones
             $null = $this.Tools.GitOrThrow("restore the new bundle to check it",@("clone","--quiet","--mirror",$Partial,$Restored))
             $RefArguments = @("for-each-ref","--format=%(objectname) %(refname)")
-            $Expected = $this.Tools.GitOrThrow("read the downloaded repository",(@("-C",$Mirror) + $RefArguments))
-            $Actual   = $this.Tools.GitOrThrow("read the restored repository",(@("-C",$Restored) + $RefArguments))
+            $Expected = $this.Tools.GitOrThrow("read the downloaded repository",(@("--git-dir=" + $Mirror) + $RefArguments))
+            $Actual   = $this.Tools.GitOrThrow("read the restored repository",(@("--git-dir=" + $Restored) + $RefArguments))
             # Determine if the restored repository differs, or has nothing in it
             If ([String]::IsNullOrWhiteSpace($Expected) -eq $true -Or $Expected -cne $Actual) {
                 # Restored repository differs
@@ -398,14 +404,16 @@ Class OZOGitHubRepository {
             $this.Status = "BackedUp"
             $this.ozoLogger.Write(($this.FullName + ": backed up to " + $Final + "."),"Information")
             # Determine if the default branch keeps files in Git LFS
-            If ($this.Tools.Git(@("-C",$Mirror,"grep","-q","-F","filter=lfs","HEAD","--",":(glob)**/.gitattributes")).ExitCode -eq 0) {
+            If ($this.Tools.Git(@(("--git-dir=" + $Mirror),"grep","-q","-F","filter=lfs","HEAD","--",":(glob)**/.gitattributes")).ExitCode -eq 0) {
                 # Files are in Git LFS
                 $this.AddMessage("The repository uses Git LFS. The bundle holds pointers to those files, not the files.","Warning")
             }
+            # Success
         } Finally {
-            # Remove the unfinished bundle, if there is one, and the temporary folder
+            # Remove the unfinished bundle, if there is one, and the temporary folder, then release its lock
             $this.RemoveQuietly($Partial)
             $this.RemoveQuietly($Temporary)
+            $TemporaryLock.Dispose()
         }
     }
     # METHODS: RemoveQuietly method; removes a file or folder that this run made, and only warns if it can't
@@ -515,24 +523,36 @@ Class Main {
         $Problems = [System.Collections.Generic.List[String]]::new()
         # Determine if there is nothing to back up
         If (($Options.Owner.Count + $Options.Repository.Count) -eq 0) {
-            $Problems.Add("Nothing to back up: give -Owner, -Repository or both.")
+            $Problems.Add("Nothing to back up: use -Owner, -Repository or both.")
         }
         # Iterate over the owners
         ForEach ($Name in $Options.Owner) {
             # Determine if the owner isn't a valid name
-            If ([OZOGitHubRepository]::TestFullName($Name + "/x") -eq $false) { $Problems.Add("Not a valid GitHub user or organization name: " + $Name) }
+            If ([OZOGitHubRepository]::TestFullName($Name + "/x") -eq $false) {
+                # Owner isn't a valid name; record the problem
+                $Problems.Add("Not a valid GitHub user or organization name: " + $Name)
+            }
         }
         # Iterate over the repositories
         ForEach ($Name in $Options.Repository) {
             # Determine if the repository isn't a valid name
-            If ([OZOGitHubRepository]::TestFullName($Name) -eq $false) { $Problems.Add("Not a valid repository name (give owner/name): " + $Name) }
+            If ([OZOGitHubRepository]::TestFullName($Name) -eq $false) {
+                # Repository isn't a valid name; record the problem
+                $Problems.Add("Not a valid repository name (use the form owner/name): " + $Name)
+            }
         }
         # Find the programs
         $this.Tools = [OZOGitHubTools]::new($Options.TimeoutMinutes)
         # Determine if Git is missing
-        If ([String]::IsNullOrEmpty($this.Tools.GitPath) -eq $true) { $Problems.Add("Git (git.exe) isn't installed, or isn't in the PATH.") }
+        If ([String]::IsNullOrEmpty($this.Tools.GitPath) -eq $true) {
+            # Git is missing; record the problem
+            $Problems.Add("Git (git.exe) isn't installed, or isn't in the PATH.")
+        }
         # Determine if the GitHub CLI is needed and missing
-        If ($Options.Owner.Count -gt 0 -And [String]::IsNullOrEmpty($this.Tools.GhPath) -eq $true) { $Problems.Add("The GitHub CLI (gh.exe) isn't installed, or isn't in the PATH. -Owner needs it; -Repository doesn't.") }
+        If ($Options.Owner.Count -gt 0 -And [String]::IsNullOrEmpty($this.Tools.GhPath) -eq $true) {
+            # GitHub CLI is needed and missing; record the problem
+            $Problems.Add("The GitHub CLI (gh.exe) isn't installed, or isn't in the PATH. -Owner needs it; -Repository doesn't.")
+        }
         # Get the destination
         $Folder = (Get-Item -LiteralPath $Options.Destination -Force -ErrorAction SilentlyContinue)
         # Determine if the destination isn't a folder
@@ -545,31 +565,68 @@ Class Main {
         }
         # Determine if the run would write, and nothing is wrong so far
         If ($WhatIfMode -eq $false -And $Problems.Count -eq 0) {
-            # Try to lock the destination; Windows deletes the file as it closes, even if this process is killed
+            # Try to lock the destination
             Try {
-                $this.Lock = [System.IO.FileStream]::new([System.IO.Path]::Combine($this.DestinationPath,".ozo-github-backup.lock"),[System.IO.FileMode]::OpenOrCreate,[System.IO.FileAccess]::ReadWrite,[System.IO.FileShare]::None,1,[System.IO.FileOptions]::DeleteOnClose)
+                $this.Lock = [OZOGitHubTools]::OpenLock([System.IO.Path]::Combine($this.DestinationPath,".ozo-github-backup.lock"))
+                # Success
             } Catch {
                 # Failure
                 $Problems.Add("Unable to lock the destination folder. Another run may be using it, or this account can't write to it: " + $_.Exception.GetBaseException().Message)
             }
         }
-        # Iterate over the problems
+        # Iterate over the problems; mask them, because a name can be a pasted address with a password in it
         ForEach ($Problem in $Problems) {
-            $this.ozoLogger.Write($Problem,"Error")
+            $this.ozoLogger.Write($this.Tools.CleanMessage($Problem),"Error")
         }
         return ($Problems.Count -eq 0)
+    }
+    # METHODS: RemoveLeftovers method; removes the copies of repositories that killed runs left in the temporary folder. Only warns if it can't
+    Hidden [Void] RemoveLeftovers() {
+        # Iterate over this script's temporary folders, leaving links alone
+        ForEach ($Folder in @(Get-ChildItem -LiteralPath $this.Tools.WorkingDirectory -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^ozo-github-backup-[0-9a-f]{32}\z' -And ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0 })) {
+            $FolderLock = $null
+            # Try to take the lock beside the folder
+            Try {
+                $FolderLock = [OZOGitHubTools]::OpenLock($Folder.FullName + ".lock")
+                # Success; the run that made the folder is gone
+            } Catch {
+                # Failure; another run is using the folder
+                Continue
+            }
+            # Try to remove the folder; -Force, because Git marks its files read-only
+            Try {
+                # Determine if the folder still exists, because its own run may just have finished
+                If ([System.IO.Directory]::Exists($Folder.FullName) -eq $true) {
+                    # Folder still exists; remove it
+                    Remove-Item -LiteralPath $Folder.FullName -Recurse -Force -Confirm:$false -ErrorAction Stop
+                }
+                # Success
+            } Catch {
+                # Failure
+                $this.ozoLogger.Write(("Unable to remove " + $Folder.FullName + ", which holds a copy of a repository from an interrupted run. Remove it by hand: " + $_.Exception.Message),"Warning")
+            } Finally {
+                # Release the lock
+                $FolderLock.Dispose()
+            }
+        }
     }
     # METHODS: BackupAll method; finds the repositories, then backs up each one
     Hidden [Void] BackupAll([Hashtable]$Options,[System.Management.Automation.PSCmdlet]$Cmdlet) {
         # The names already added; GitHub ignores case
         $Seen         = [System.Collections.Generic.HashSet[String]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $Repositories = [System.Collections.Generic.List[OZOGitHubRepository]]::new()
+        # Determine if this run writes; with -WhatIf it holds no lock
+        If ($null -ne $this.Lock) {
+            # This run writes; clear what killed runs left behind
+            $this.RemoveLeftovers()
+        }
         # Stop SSH from prompting
         $this.Tools.SetSshCommand()
         # Iterate over the owners, without repeats
         ForEach ($Name in @($Options.Owner | Sort-Object -Unique)) {
             # Try to list the owner's repositories
             Try {
+                # Iterate over the owner's repositories
                 ForEach ($Item in $this.ListRepositories($Name,$Options)) {
                     # Determine if the repository is new
                     If ($Seen.Add($Item.nameWithOwner) -eq $true) {

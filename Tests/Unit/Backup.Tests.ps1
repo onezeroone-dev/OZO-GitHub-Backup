@@ -114,6 +114,19 @@ Describe "ozo-github-backup" {
             $Run.Results[0].Messages | Should -BeLike "*Git LFS*"
             $Run.Log | Should -BeLike "*Warning|ozotest-zz/lfs: *Git LFS*"
         }
+        It "works when Git refuses to find a bare repository by itself, as Git 3.0 will by default" {
+            $Remote = Add-TestRemote -FullName "ozotest-zz/explicit"
+            Add-TestCommit -Remote $Remote -Text "*.bin filter=lfs diff=lfs merge=lfs -text" -File ".gitattributes"
+            $Setting = @{ GIT_CONFIG_COUNT = "1"; GIT_CONFIG_KEY_0 = "safe.bareRepository"; GIT_CONFIG_VALUE_0 = "explicit" }
+            Try {
+                ForEach ($Name in $Setting.Keys) { [Environment]::SetEnvironmentVariable($Name, $Setting[$Name], "Process") }
+                $Run = Invoke-Backup @{ Repository = "ozotest-zz/explicit" }
+            } Finally {
+                ForEach ($Name in $Setting.Keys) { Remove-Item -Path ("Env:\" + $Name) -ErrorAction SilentlyContinue }
+            }
+            $Run.Results[0].Status | Should -Be "BackedUp" -Because $Run.Log
+            $Run.Results[0].Messages | Should -BeLike "*Git LFS*"
+        }
         It "reports an empty repository, and keeps the bundles of one that became empty" {
             $Run = Invoke-Backup @{ Repository = "ozotest-zz/empty" }
             $Run.Code | Should -Be 0
@@ -219,6 +232,59 @@ Describe "ozo-github-backup" {
         }
     }
 
+    Context "Copies that a killed run left in the temporary folder" {
+        BeforeEach {
+            $script:Dead = Join-Path -Path $script:Temp -ChildPath ("ozo-github-backup-" + [Guid]::NewGuid().ToString("N"))
+            $script:DeadFile = Join-Path -Path $script:Dead -ChildPath "mirror.git\object"
+            $null = New-Item -ItemType Directory -Path (Split-Path -Path $script:DeadFile -Parent)
+            [System.IO.File]::WriteAllText($script:DeadFile, "x")
+        }
+        It "removes one, read-only files included, <Case>" -ForEach @(@{ Case = "without a lock file"; Stale = $false }, @{ Case = "with the lock file that a power cut left"; Stale = $true }) {
+            Set-ItemProperty -LiteralPath $script:DeadFile -Name IsReadOnly -Value $true
+            If ($Stale -eq $true) { [System.IO.File]::WriteAllText(($script:Dead + ".lock"), "") }
+            # Nothing has to be downloaded for the clean-up to happen
+            $Run = Invoke-Backup @{ Repository = "ozotest-zz/empty" }
+            $Run.Code | Should -Be 0
+            Test-Path -LiteralPath $script:Dead | Should -BeFalse
+            Test-Path -LiteralPath ($script:Dead + ".lock") | Should -BeFalse
+        }
+        It "leaves the copy of a run that is still working" {
+            $Lock = [System.IO.FileStream]::new(($script:Dead + ".lock"), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 1, [System.IO.FileOptions]::DeleteOnClose)
+            Try {
+                $Run = Invoke-Backup @{ Repository = "ozotest-zz/one" }
+                $Run.Results[0].Status | Should -Be "BackedUp"
+                $Run.Log | Should -Not -Match "Warning"
+                Test-Path -LiteralPath $script:DeadFile | Should -BeTrue
+            } Finally { $Lock.Dispose(); Remove-Item -LiteralPath $script:Dead -Recurse -Force }
+        }
+        It "removes nothing with -WhatIf" {
+            $null = Invoke-Backup @{ Repository = "ozotest-zz/one"; WhatIf = $true }
+            Test-Path -LiteralPath $script:DeadFile | Should -BeTrue
+            Remove-Item -LiteralPath $script:Dead -Recurse -Force
+        }
+        It "leaves links and other names alone" {
+            $Target = Join-Path -Path $script:Work -ChildPath ([Guid]::NewGuid().ToString("N"))
+            $Link = Join-Path -Path $script:Temp -ChildPath ("ozo-github-backup-" + [Guid]::NewGuid().ToString("N"))
+            $Other = Join-Path -Path $script:Temp -ChildPath "ozo-github-backup-notes"
+            ForEach ($Folder in @($Target, $Other)) { $null = New-Item -ItemType Directory -Path $Folder; [System.IO.File]::WriteAllText((Join-Path -Path $Folder -ChildPath "keep"), "x") }
+            $null = New-Item -ItemType Junction -Path $Link -Target $Target
+            $null = Invoke-Backup @{ Repository = "ozotest-zz/one" }
+            Test-Path -LiteralPath $Link | Should -BeTrue
+            Test-Path -LiteralPath (Join-Path -Path $Target -ChildPath "keep") | Should -BeTrue
+            Test-Path -LiteralPath (Join-Path -Path $Other -ChildPath "keep") | Should -BeTrue
+            Test-Path -LiteralPath $script:Dead | Should -BeFalse
+            [System.IO.Directory]::Delete($Link)
+            Remove-Item -LiteralPath $Other -Recurse -Force
+        }
+        It "only warns when it can't remove one" {
+            $Handle = [System.IO.File]::Open($script:DeadFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+            Try { $Run = Invoke-Backup @{ Repository = "ozotest-zz/one" } } Finally { $Handle.Dispose(); Remove-Item -LiteralPath $script:Dead -Recurse -Force }
+            $Run.Code | Should -Be 0
+            $Run.Results[0].Status | Should -Be "BackedUp"
+            $Run.Log | Should -Match ("Warning\|Unable to remove " + [Regex]::Escape($script:Dead))
+        }
+    }
+
     Context "Listing an owner's repositories" {
         It "backs up archived repositories and forks, and says which are archived" {
             Write-TestListing @{ FullName = "ozotest-zz/one"; Archived = $true }, @{ FullName = "ozotest-zz/two"; Fork = $true }
@@ -301,6 +367,12 @@ Describe "ozo-github-backup" {
             $Run.Log | Should -Match ("Error\|" + $Text)
             [System.IO.File]::ReadAllText($env:OZO_TEST_CALLS) | Should -BeNullOrEmpty
         }
+        It "masks a password that was pasted into -<Name>" -ForEach @(@{ Name = "Repository" }, @{ Name = "Owner" }) {
+            $Run = Invoke-Backup @{ $Name = "https://user:s3cret@github.com/ozotest-zz/one.git" }
+            $Run.Code | Should -Be 1
+            $Run.Log | Should -Match "Error\|Not a valid"
+            $Run.Log | Should -Not -Match "s3cret"
+        }
         It "stops when the destination doesn't exist, and doesn't create it" {
             $script:Destination = Join-Path -Path $script:Destination -ChildPath "unplugged"
             $Run = Invoke-Backup @{ Repository = "ozotest-zz/one" }
@@ -346,6 +418,9 @@ Describe "ozo-github-backup" {
             $Calls = [System.IO.File]::ReadAllText($env:OZO_TEST_CALLS)
             $Calls | Should -Match "(?m)^lock refused"
             $Calls | Should -Not -Match "(?m)^lock (opened|missing)"
+            # Once while downloading and once while checking the bundle
+            [Regex]::Matches($Calls, "(?m)^templock refused").Count | Should -Be 2
+            $Calls | Should -Not -Match "(?m)^templock (opened|missing)"
         }
         It "stops when another run holds the lock" {
             $Lock = [System.IO.FileStream]::new((Join-Path -Path $script:Destination -ChildPath ".ozo-github-backup.lock"), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 1, [System.IO.FileOptions]::DeleteOnClose)

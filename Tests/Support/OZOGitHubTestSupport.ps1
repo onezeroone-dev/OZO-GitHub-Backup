@@ -66,6 +66,14 @@ static class Fake {
             try { using (new FileStream(E("OZO_TEST_LOCK"), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete)) { } }
             catch (FileNotFoundException) { outcome = "missing"; } catch (IOException) { outcome = "refused"; }
             File.AppendAllText(E("OZO_TEST_CALLS"), "lock " + outcome + "\r\n");
+            // The same for the lock beside the temporary folder
+            string[] beside = Directory.GetFiles(Path.GetTempPath(), "ozo-github-backup-*.lock");
+            outcome = beside.Length == 1 ? "opened" : "missing";
+            if (beside.Length == 1) {
+                try { using (new FileStream(beside[0], FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete)) { } }
+                catch (IOException) { outcome = "refused"; }
+            }
+            File.AppendAllText(E("OZO_TEST_CALLS"), "templock " + outcome + "\r\n");
         }
         string line = Environment.CommandLine;
         int end = line[0] == '"' ? line.IndexOf('"', 1) + 1 : line.IndexOf(' ');

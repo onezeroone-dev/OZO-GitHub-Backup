@@ -8,6 +8,7 @@ Agents: the consultant.
 - README: Installation section (install in Windows PowerShell 5.1 for the task). Repo made public (D15); private vulnerability reporting, secret scanning and push protection turned on and read back; immutable releases already on.
 - Final runs: unit 110/110 in pwsh 7 and 5.1; live 5/5 in both (first live run since `--git-dir=`, D11).
 - PR #1 squash-merged as `ae4ab0d`; release v1.0.0 at that commit: https://github.com/onezeroone-dev/OZO-GitHub-Backup/releases/tag/v1.0.0. `development` rebuilt from `main`.
+- `-VerifyOnly` on the Gallery copy: Verified. The human installed it for all users; the consultant registered the human's task (07:00 daily, `-Owner "onezeroone-dev,alievertz"`, OneDrive destination); first run `0x0`, 47 bundles, 78 MB. Post 4822 published by the human.
 
 ## 2026-12-21 (fifth session)
 

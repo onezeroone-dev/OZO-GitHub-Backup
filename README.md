@@ -191,6 +191,12 @@ pwsh -NoProfile -File .\Tests\Invoke-UnitTests.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tests\Invoke-UnitTests.ps1
 ```
 
+The live tests are separate, and run only when you ask for them. They back up one real repository to a temporary folder, over HTTPS and SSH, and only read from GitHub:
+
+```powershell
+pwsh -NoProfile -File .\Tests\Invoke-LiveTests.ps1 -Owner "<owner>" -Name "<repository>"
+```
+
 To check the code with [PSScriptAnalyzer](https://learn.microsoft.com/powershell/utility-modules/psscriptanalyzer/overview), run:
 
 ```powershell

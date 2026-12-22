@@ -1,6 +1,6 @@
 # OZO GitHub Backup: build plan 1
 
-Status: **In progress** 2026-12-21. Sections 1 to 4 are built and tested; the reviews and the release remain (`../STATUS.md`).
+Status: **Done** 2026-12-21. Released as v1.0.0, on the PowerShell Gallery and announced; nothing left over (STATUS.md).
 
 ## 1. OZO module 1.11.0: `Invoke-OZOCapturedProcess`
 Runs a program without a window, returns its output, and stops it after a time limit. Put it before `Invoke-OZOProcess` in `OZO.psm1`.
